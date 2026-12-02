@@ -9,7 +9,23 @@ import java.time.*
 import java.time.temporal.ChronoUnit
 
 // ======================= models =======================
-class Mock(val title: String, val section: String, val kind: String, val date: LocalDate?, val q: Int, val status: String) {
+class Mock(
+    val title: String,
+    val section: String,
+    val kind: String,
+    val date: LocalDate?,
+    val q: Int,
+    val status: String,
+    /** Real UTC epoch millis from Zite "Scheduled Start At"/"Scheduled End At"; 0 when the database has none. */
+    val startMs: Long = 0L,
+    val endMs: Long = 0L,
+    val access: String = "",
+) {
+    val hasWindow: Boolean get() = startMs > 0L
+    val isOpenNow: Boolean get() = hasWindow && TimeProvider.millis().let { it >= startMs && (endMs <= 0L || it < endMs) }
+    /** Millis until the test starts (negative once started). */
+    fun msToStart(now: Long = TimeProvider.millis()): Long = startMs - now
+
     val code: String get() = title.substringBefore(" ").let { title.split(" ").getOrNull(1) ?: it }
     val ready: Boolean get() = status.equals("Ready", true)
 }
@@ -53,7 +69,7 @@ object Zite {
     private val T_PYQ = "tmQwv2XY5gm"
     private val F =
         mapOf(
-            "Title" to "fw6dYGDAcBs", "Section" to "fd6D42USKdM", "Kind" to "f1f3544Ckrr", "Status" to "fozWMT78fvN", "Scheduled Date" to "f76AzV9FQAs", "Question Count" to "fxnBBmjL4x7",
+            "Title" to "fw6dYGDAcBs", "Section" to "fd6D42USKdM", "Kind" to "f1f3544Ckrr", "Status" to "fozWMT78fvN", "Scheduled Date" to "f76AzV9FQAs", "Scheduled Start At" to "fcMEXDjBhtq", "Scheduled End At" to "f8jpFuTQZA7", "Access State" to "f3M236GaKf7", "Question Count" to "fxnBBmjL4x7",
             "Mode" to "fi2m24hvs4p", "Score" to "ftvW3abUZEH", "Correct" to "fpcRNkKVKpX", "Wrong" to "fsW6KfXcxP5", "Skipped" to "fgQv9h2KU9s", "Accuracy" to "fdY5LJVY6No", "Year" to "f7dMVCcvBnN",
             "Time Taken Sec" to "fbMzT3KnBFN", "Time Limit Sec" to "fqD5Gbvke1o", "Submitted At" to "f312NXkXTsG", "Result" to "fnwXK1JDaj6", "Subject" to "fmus9ptLZPh", "Micro Theme" to "frzmZ7LZMf2", "Sub Topic" to "fg4gC83iHYe",
         )
@@ -114,6 +130,9 @@ object Zite {
                     parseDate(it.optString("d")),
                     it.optInt("q"),
                     it.optString("st"),
+                    it.optLong("s", 0L),
+                    it.optLong("e", 0L),
+                    it.optString("as"),
                 )
             }.sortedBy { it.date ?: LocalDate.MAX }
         val atts =
@@ -293,6 +312,9 @@ object Zite {
         }
     }
 
+    /** Zite datetimes are UTC ISO-8601 ("2026-12-08T04:00:00.000Z"); returns epoch millis or 0 when absent/invalid. */
+    private fun isoToMillis(v: String): Long = runCatching { if (v.isBlank()) 0L else Instant.parse(v.trim()).toEpochMilli() }.getOrDefault(0L)
+
     private fun num(
         rec: JSONObject,
         name: String,
@@ -323,6 +345,9 @@ object Zite {
                             "d" to fv(r, "Scheduled Date").take(10),
                             "q" to num(r, "Question Count").toInt(),
                             "st" to fv(r, "Status"),
+                            "s" to isoToMillis(fv(r, "Scheduled Start At")),
+                            "e" to isoToMillis(fv(r, "Scheduled End At")),
+                            "as" to fv(r, "Access State"),
                         ),
                     )
                 }
@@ -803,7 +828,7 @@ object Upcoming {
                 out.add(
                     Up(
                         d,
-                        "",
+                        if (m.hasWindow) Instant.ofEpochMilli(m.startMs).atZone(TimeProvider.zone).toLocalTime().toString() else "",
                         m.title,
                         (if (m.ready) "Ready" else "Questions pending") + (if (m.q > 0) " - ${m.q} Qs" else ""),
                         "target",
