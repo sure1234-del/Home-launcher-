@@ -1273,8 +1273,28 @@ object Cards {
                 )
             }
         }
-        val next = z.mocks.firstOrNull { it.date?.isBefore(LocalDate.now(Repo.zone())) == false }
-        if (next != null) card.addView(c.text("Next: ${next.title} on ${next.date}", 12.5f, 2, T.text2), lp(-2, -2, 8))
+        // Live target: prefer the real Zite schedule window (UTC start/end); fall back to the date-only field.
+        val nowMs = TimeProvider.millis()
+        val next =
+            z.mocks.filter { it.hasWindow && (it.endMs <= 0L || it.endMs > nowMs) }.minByOrNull { it.startMs }
+                ?: z.mocks.firstOrNull { it.date?.isBefore(LocalDate.now(Repo.zone())) == false }
+        if (next != null) {
+            val liveText = c.text("Next: ${next.title} on ${next.date}", 12.5f, 2, T.text2)
+            card.addView(liveText, lp(-2, -2, 8))
+            if (next.hasWindow) {
+                val fmt = java.time.format.DateTimeFormatter.ofPattern("EEE d MMM, h:mm a", java.util.Locale.ENGLISH)
+                val startIst = java.time.Instant.ofEpochMilli(next.startMs).atZone(TimeProvider.zone).format(fmt)
+                liveText.whileAttached(1000) {
+                    val left = next.msToStart() / 1000
+                    liveText.text =
+                        when {
+                            next.isOpenNow -> "Live now: ${next.title} (till " + java.time.Instant.ofEpochMilli(next.endMs).atZone(TimeProvider.zone).format(java.time.format.DateTimeFormatter.ofPattern("h:mm a")) + " IST)"
+                            left > 0 -> "Next: ${next.title} - $startIst IST - in %dd %02dh %02dm %02ds".format(left / 86400, left % 86400 / 3600, left % 3600 / 60, left % 60)
+                            else -> "Ended: ${next.title}"
+                        }
+                }
+            }
+        }
         card.addView(
             Collapsible(c, "All attempts", "", false, "att_all") {
                 att.reversed().forEach {
